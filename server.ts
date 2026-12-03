@@ -425,6 +425,9 @@ function runPythonRunner(action: string, payload: any, timeoutMs = 0, actionLogI
         YTDLP_COOKIES_FILE: path.join(storage.root, 'youtube-cookies.txt'),
         SCRAPLING_SETTINGS_FILE: workspaceSettingsFile(getWorkspaceId()),
         TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN || '',
+        // Preserve the deployment media archive while keeping the legacy
+        // TELEGRAM_CHAT_ID out of workspace-scoped Python defaults.
+        TELEGRAM_BACKUP_CHAT_ID: process.env.TELEGRAM_BACKUP_CHAT_ID || process.env.TELEGRAM_CHAT_ID || '',
         TELEGRAM_CHAT_ID: '', TELEGRAM_API_ID: '',
         TELEGRAM_API_HASH: '', TELEGRAM_THREAD_ID: '', AUTO_UPLOAD_TELEGRAM: 'false',
         LOG_TELEGRAM_BOT_TOKEN: process.env.LOG_TELEGRAM_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || '',
