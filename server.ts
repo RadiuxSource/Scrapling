@@ -424,7 +424,9 @@ function runPythonRunner(action: string, payload: any, timeoutMs = 0, actionLogI
         SCRAPLING_DOWNLOADS_DIR: storage.downloads,
         SCRAPLING_REPORTS_DIR: storage.reports,
         SCRAPLING_LOGS_DIR: storage.logs,
-        YTDLP_COOKIES_FILE: path.join(storage.root, 'youtube-cookies.txt'),
+        // Respect a securely mounted deployment cookie file first; otherwise
+        // use the workspace-local file location for per-workspace sessions.
+        YTDLP_COOKIES_FILE: process.env.YTDLP_COOKIES_FILE || path.join(storage.root, 'youtube-cookies.txt'),
         SCRAPLING_SETTINGS_FILE: workspaceSettingsFile(getWorkspaceId()),
         TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN || '',
         // Preserve the deployment media archive while keeping the legacy
