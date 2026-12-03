@@ -197,7 +197,7 @@ test('nonstop queue is not accepted without a verified durable Supabase backup',
   assert.equal(response.status, 503);
   const data = await response.json();
   assert.equal(data.success, false);
-  assert.match(data.error, /durably backed up to Supabase/i);
+  assert.match(data.error, /will retry its Supabase backup/i);
   const status = await request('/api/nonstop-queue/status', cookie);
   const queue = (await status.json()).queue;
   assert.equal(queue.is_running, true);
