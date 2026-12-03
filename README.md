@@ -205,6 +205,10 @@ npm run lint
 
 Most application settings, including Telegram credentials, can be configured from the dashboard and saved by the app. Keep secrets out of source control.
 
+### NOCTURNE video preparation bridge
+
+To prepare Aethoflix page URLs submitted from NOCTURNE, set `NOCTURNE_SCRAPLING_SECRET` to the same private value as NOCTURNE's server-only `SCRAPLING_BRIDGE_SECRET`. Set `SCRAPLING_PUBLIC_URL` to this service's public HTTPS origin and `NOCTURNE_ORIGIN` to the exact NOCTURNE site origin. Keep `WORKSPACE_SECRET` stable across deployments; signed stream links use it. Mount persistent storage at the service's `data/` directory so prepared files survive restarts. The bridge inspects the submitted page, downloads its detected video with Scrapling's existing downloader, and exposes it over a signed byte-range stream for up to 30 days.
+
 ### Optional Supabase queue persistence
 
 Supabase is optional for local development. It is recommended when deploying on an ephemeral filesystem and you want the nonstop queue snapshot to survive instance replacement.

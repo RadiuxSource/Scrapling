@@ -58,6 +58,45 @@ interface JobStatus {
 }
 
 const workspaceJobs = new Map<string, Map<string, JobStatus>>();
+type NocturnePreparation = {
+  id: string; workspaceId: string; sourceUrl: string; title: string;
+  status: 'preparing' | 'downloading' | 'ready' | 'failed';
+  fileName?: string; durationSeconds?: number; error?: string; createdAt: number;
+};
+const nocturnePreparations = new Map<string, NocturnePreparation>();
+const NOCTURNE_PREPARATIONS_DIR = path.join(ROOT_DIR, 'data', 'nocturne-preparations');
+fs.mkdirSync(NOCTURNE_PREPARATIONS_DIR, { recursive: true });
+function persistNocturnePreparation(job: NocturnePreparation) {
+  const file = path.join(NOCTURNE_PREPARATIONS_DIR, `${job.id}.json`);
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(job));
+  fs.renameSync(temporary, file);
+}
+for (const name of fs.readdirSync(NOCTURNE_PREPARATIONS_DIR).filter((item) => /^nocturne_[0-9a-f-]{36}\.json$/i.test(item))) {
+  try {
+    const saved = JSON.parse(fs.readFileSync(path.join(NOCTURNE_PREPARATIONS_DIR, name), 'utf8')) as NocturnePreparation;
+    if (!saved || saved.id !== name.slice(0, -5) || !/^[0-9a-f-]{36}$/i.test(saved.workspaceId)) continue;
+    if (saved.status === 'preparing' || saved.status === 'downloading') {
+      saved.status = 'failed'; saved.error = 'Scrapling restarted before video preparation finished.';
+      persistNocturnePreparation(saved);
+    }
+    if (saved.status === 'ready' && saved.fileName) {
+      const output = path.join(workspaceStoragePaths(saved.workspaceId).downloads, path.basename(saved.fileName));
+      if (!fs.existsSync(output)) { saved.status = 'failed'; saved.error = 'Prepared video file is no longer available.'; persistNocturnePreparation(saved); }
+    }
+    nocturnePreparations.set(saved.id, saved);
+  } catch (error: any) { console.warn(`[NOCTURNE Bridge] Could not restore ${name}: ${error.message}`); }
+}
+const NOCTURNE_BRIDGE_SECRET = process.env.NOCTURNE_SCRAPLING_SECRET || '';
+const nocturneStreamSignature = (id: string, expires: number) =>
+  createHmac('sha256', WORKSPACE_SECRET).update(`${id}:${expires}`).digest('hex');
+function isNocturneBridgeAuthorized(req: express.Request): boolean {
+  const supplied = req.get('authorization')?.replace(/^Bearer\s+/i, '') || '';
+  if (!NOCTURNE_BRIDGE_SECRET) return false;
+  const suppliedBytes = Buffer.from(supplied);
+  const expectedBytes = Buffer.from(NOCTURNE_BRIDGE_SECRET);
+  return suppliedBytes.length === expectedBytes.length && timingSafeEqual(suppliedBytes, expectedBytes);
+}
 function getWorkspaceId(): string {
   return workspaceContext.getStore() || 'system';
 }
@@ -410,7 +449,7 @@ function terminateProcessEntry(entry: ActiveProcessEntry) {
 }
 
 // Helper to execute Python runner
-function runPythonRunner(action: string, payload: any, timeoutMs = 0, actionLogId?: string): Promise<any> {
+function runPythonRunner(action: string, payload: any, timeoutMs = 0, actionLogId?: string, options: { disableTelegram?: boolean } = {}): Promise<any> {
   return new Promise((resolve, reject) => {
     if (isShuttingDown) {
       return reject(new Error('Server is shutting down; no new engine jobs will be started.'));
@@ -428,10 +467,10 @@ function runPythonRunner(action: string, payload: any, timeoutMs = 0, actionLogI
         // use the workspace-local file location for per-workspace sessions.
         YTDLP_COOKIES_FILE: process.env.YTDLP_COOKIES_FILE || path.join(storage.root, 'youtube-cookies.txt'),
         SCRAPLING_SETTINGS_FILE: workspaceSettingsFile(getWorkspaceId()),
-        TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN || '',
+        TELEGRAM_BOT_TOKEN: options.disableTelegram ? '' : (process.env.TELEGRAM_BOT_TOKEN || ''),
         // Preserve the deployment media archive while keeping the legacy
         // TELEGRAM_CHAT_ID out of workspace-scoped Python defaults.
-        TELEGRAM_BACKUP_CHAT_ID: process.env.TELEGRAM_BACKUP_CHAT_ID || process.env.TELEGRAM_CHAT_ID || '',
+        TELEGRAM_BACKUP_CHAT_ID: options.disableTelegram ? '' : (process.env.TELEGRAM_BACKUP_CHAT_ID || process.env.TELEGRAM_CHAT_ID || ''),
         TELEGRAM_CHAT_ID: '', TELEGRAM_API_ID: '',
         TELEGRAM_API_HASH: '', TELEGRAM_THREAD_ID: '', AUTO_UPLOAD_TELEGRAM: 'false',
         LOG_TELEGRAM_BOT_TOKEN: process.env.LOG_TELEGRAM_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || '',
@@ -1278,6 +1317,112 @@ app.post('/api/download', async (req, res) => {
   res.json({ success: true, job_id, job });
 });
 
+// Private service bridge used by NOCTURNE. It only accepts Aethoflix page URLs;
+// the existing Scrapling inspector and downloader do the actual preparation.
+app.post('/api/nocturne/preparations', (req, res) => {
+  if (!isNocturneBridgeAuthorized(req)) return res.status(401).json({ success: false, error: 'Unauthorized bridge request.' });
+  let pageUrl: URL;
+  try { pageUrl = new URL(String(req.body?.url || '')); } catch { return res.status(400).json({ success: false, error: 'A valid Aethoflix page URL is required.' }); }
+  if (pageUrl.protocol !== 'https:' || !['aethoflix.live', 'www.aethoflix.live'].includes(pageUrl.hostname)) {
+    return res.status(400).json({ success: false, error: 'Only HTTPS Aethoflix page URLs are accepted.' });
+  }
+  if (!process.env.SCRAPLING_PUBLIC_URL) return res.status(503).json({ success: false, error: 'SCRAPLING_PUBLIC_URL is not configured.' });
+  const id = `nocturne_${randomUUID()}`;
+  const job: NocturnePreparation = { id, workspaceId: randomUUID(), sourceUrl: pageUrl.toString(), title: 'Preparing video', status: 'preparing', createdAt: Date.now() };
+  nocturnePreparations.set(id, job);
+  persistNocturnePreparation(job);
+  res.status(202).json({ success: true, id, status: job.status });
+  void workspaceContext.run(job.workspaceId, async () => {
+    try {
+      const inspected = await runPythonRunner('test-website', { url: job.sourceUrl, max_subpages: 0, subpage_offset: 0 }, 180000, id);
+      const report = inspected?.inspection;
+      const candidates = Array.isArray(report?.videos) ? report.videos : [];
+      const video = candidates.find((item: any) => typeof item?.media_url === 'string' && /^https?:\/\//i.test(item.media_url));
+      if (!video) throw new Error('Scrapling did not detect a downloadable video stream on that page.');
+      job.title = String(video.title || report?.page_title || 'Aethoflix video').trim().slice(0, 120) || 'Aethoflix video';
+      job.status = 'downloading';
+      persistNocturnePreparation(job);
+      const downloadId = `nv_${randomUUID().replace(/-/g, '')}`;
+      const downloaded = await runPythonRunner('download-job', { job_id: downloadId, media_url: video.media_url, title: job.title, format_id: 'best' }, 0, downloadId, { disableTelegram: true });
+      if (downloaded?.status !== 'completed' || typeof downloaded.output_filename !== 'string') {
+        throw new Error(downloaded?.error || 'Scrapling could not prepare a playable video file.');
+      }
+      job.fileName = path.basename(downloaded.output_filename);
+      job.durationSeconds = Number(video.duration) > 0 ? Number(video.duration) : 0;
+      job.status = 'ready';
+      persistNocturnePreparation(job);
+    } catch (error: any) {
+      job.status = 'failed';
+      job.error = String(error?.message || 'Video preparation failed.').slice(0, 500);
+      persistNocturnePreparation(job);
+    }
+  });
+});
+
+app.get('/api/nocturne/preparations/:id', (req, res) => {
+  if (!isNocturneBridgeAuthorized(req)) return res.status(401).json({ success: false, error: 'Unauthorized bridge request.' });
+  const job = nocturnePreparations.get(req.params.id);
+  if (!job) return res.status(404).json({ success: false, error: 'Preparation job was not found.' });
+  const result: Record<string, any> = { success: true, id: job.id, status: job.status, title: job.title, durationSeconds: job.durationSeconds, error: job.error };
+  if (job.status === 'ready' && job.fileName) {
+    const expires = Date.now() + 30 * 24 * 60 * 60 * 1000;
+    const signature = nocturneStreamSignature(job.id, expires);
+    const base = (process.env.SCRAPLING_PUBLIC_URL || '').replace(/\/$/, '');
+    result.videoUrl = `${base}/api/nocturne/streams/${encodeURIComponent(job.id)}?expires=${expires}&signature=${signature}`;
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(result);
+});
+
+app.options('/api/nocturne/streams/:id', (req, res) => {
+  const allowedOrigin = process.env.NOCTURNE_ORIGIN || '';
+  if (allowedOrigin && req.get('origin') === allowedOrigin) res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Range');
+  res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Length, Content-Range');
+  res.setHeader('Vary', 'Origin');
+  res.status(204).end();
+});
+
+app.get('/api/nocturne/streams/:id', (req, res) => {
+  const job = nocturnePreparations.get(req.params.id);
+  const expires = Number(req.query.expires);
+  const supplied = String(req.query.signature || '');
+  const expected = Number.isSafeInteger(expires) ? nocturneStreamSignature(req.params.id, expires) : '';
+  const expectedBytes = Buffer.from(expected);
+  const suppliedBytes = Buffer.from(supplied);
+  if (!job?.fileName || job.status !== 'ready' || expires < Date.now() || expires > Date.now() + 30 * 24 * 60 * 60 * 1000 ||
+      expectedBytes.length !== suppliedBytes.length || !timingSafeEqual(expectedBytes, suppliedBytes)) return res.status(404).end();
+  const allowedOrigin = process.env.NOCTURNE_ORIGIN || '';
+  if (allowedOrigin && req.get('origin') === allowedOrigin) res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+  res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Length, Content-Range');
+  res.setHeader('Vary', 'Origin');
+  const filePath = path.join(workspaceStoragePaths(job.workspaceId).downloads, path.basename(job.fileName));
+  let stat: fs.Stats;
+  try { stat = fs.statSync(filePath); } catch { return res.status(404).end(); }
+  const extension = path.extname(job.fileName).toLowerCase();
+  const contentType = extension === '.webm' ? 'video/webm' : extension === '.mov' ? 'video/quicktime' : 'video/mp4';
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'private, max-age=300');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  const range = req.headers.range;
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (!match) { res.setHeader('Content-Range', `bytes */${stat.size}`); return res.status(416).end(); }
+    const start = match[1] ? Number(match[1]) : Math.max(0, stat.size - Number(match[2]));
+    const end = match[2] && match[1] ? Math.min(Number(match[2]), stat.size - 1) : stat.size - 1;
+    if (start > end || start >= stat.size) { res.setHeader('Content-Range', `bytes */${stat.size}`); return res.status(416).end(); }
+    res.status(206).setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+    res.setHeader('Content-Length', String(end - start + 1));
+    if (req.method === 'HEAD') return res.end();
+    return fs.createReadStream(filePath, { start, end }).pipe(res);
+  }
+  res.setHeader('Content-Length', String(stat.size));
+  if (req.method === 'HEAD') return res.end();
+  return fs.createReadStream(filePath).pipe(res);
+});
+
 // One-time, explicitly authorized copy of the pre-workspace shared queue.
 // The legacy source is intentionally retained as a backup; it is never auto-claimed.
 app.post('/api/nonstop-queue/legacy-migration/claim', async (req, res) => {
@@ -2031,6 +2176,8 @@ process.on('SIGINT', () => { void shutdownGracefully('SIGINT'); });
 
 const startupQueueRestoreSummary: Array<Record<string, unknown>> = [];
 
+// Temporary watch rooms share one workspace-owned, browser-playable media file.
+// Room access uses a per-room bearer key that is exchanged for an HttpOnly cookie.
 async function restoreAllWorkspaceState() {
   const workspacesDir = path.join(ROOT_DIR, 'data', 'workspaces');
   if (!fs.existsSync(workspacesDir)) return;
