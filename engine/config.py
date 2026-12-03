@@ -65,16 +65,12 @@ def resolve_telegram_delivery(settings=None, bot_token=None, chat_id=None):
     settings = settings or load_settings()
     custom_bot = str(bot_token or settings.get("telegram_bot_token") or "").strip()
     custom_chat = str(chat_id or settings.get("telegram_chat_id") or "").strip()
-    # The platform media bot backs up every completed video to the internal
-    # operational channel. The owner explicitly designated that channel as the
-    # media archive; it is no longer merely a diagnostics destination.
-    # The platform bot owns the archive and performs the subsequent forward,
-    # so it must be the identity used for both operations. A custom workspace
-    # bot is only a last-resort sender when no platform bot exists.
+    # Keep the media archive separate from the operational log group. The
+    # dedicated backup ID wins, with TELEGRAM_CHAT_ID retained as the legacy
+    # media destination. LOG_TELEGRAM_CHAT_ID is only for event messages.
     default_bot = str(os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("LOG_TELEGRAM_BOT_TOKEN") or custom_bot or "").strip()
     default_chat = str(
         os.getenv("TELEGRAM_BACKUP_CHAT_ID")
-        or os.getenv("LOG_TELEGRAM_CHAT_ID")
         or os.getenv("TELEGRAM_CHAT_ID")
         or ""
     ).strip()

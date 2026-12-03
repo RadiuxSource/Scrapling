@@ -1,10 +1,7 @@
 yt-dlp[default]
-scrapling[all]
+scrapling[fetchers]
 requests
 python-dotenv
-curl_cffi
-patchright
 aiohttp
-browserforge
 telethon
 bgutil-ytdlp-pot-provider==2.0.2

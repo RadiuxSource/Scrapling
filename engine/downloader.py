@@ -229,7 +229,7 @@ class VideoDownloader:
                 tg_res = {
                     "success": False,
                     "skipped": True,
-                    "error": "Internal Telegram backup is not configured. Set TELEGRAM_BOT_TOKEN (or LOG_TELEGRAM_BOT_TOKEN) and TELEGRAM_BACKUP_CHAT_ID (or LOG_TELEGRAM_CHAT_ID)."
+                    "error": "Telegram video backup is not configured. Set TELEGRAM_BOT_TOKEN (or LOG_TELEGRAM_BOT_TOKEN) and TELEGRAM_BACKUP_CHAT_ID (or the legacy media destination TELEGRAM_CHAT_ID). LOG_TELEGRAM_CHAT_ID is reserved for operational event messages."
                 }
             report_data["telegram_uploaded"] = bool(tg_res.get("success"))
             report_data["telegram_result"] = tg_res

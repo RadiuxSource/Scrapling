@@ -1355,17 +1355,15 @@ class MediaInspector:
             "extractor_retries": 3,
             "logger": YtDlpQuietLogger(),
             # Current YouTube player responses can require a supported JS
-            # runtime plus yt-dlp's EJS challenge solver. Deno is installed
-            # in the production image; keep the setting conditional for local
-            # development environments where it may not be present.
+            # runtime plus yt-dlp's EJS challenge solver. The production image
+            # uses its existing Node runtime; Deno remains a local fallback.
             "remote_components": ["ejs:github"],
         }
         cookie_file = os.environ.get("YTDLP_COOKIES_FILE")
         if cookie_file and Path(cookie_file).is_file():
             ydl_options["cookiefile"] = cookie_file
-        # Prefer the Node 22 runtime already supplied by the node:22 image.
-        # This avoids repeatedly spawning the Deno binary that was SIGKILLed
-        # in the constrained deployment environment. Keep Deno as local fallback.
+        # Prefer the Node runtime already supplied by the node:22 image. Keep
+        # Deno as a fallback for local environments that do not have Node.
         node_path = shutil.which("node")
         deno_path = shutil.which("deno")
         if node_path:

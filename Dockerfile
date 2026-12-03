@@ -14,10 +14,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
-# yt-dlp uses Deno to solve modern YouTube JavaScript challenges.
-RUN curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh \
-    && deno --version
-
 # Install the matching BgUtils PO Token generator for YouTube only.
 RUN git clone --depth 1 --branch 2.0.2 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /opt/bgutil-ytdlp-pot-provider \
     && cd /opt/bgutil-ytdlp-pot-provider/server \
@@ -33,11 +29,10 @@ COPY requirements.txt ./
 RUN python3 -m venv /opt/venv
 ENV PATH="/opt/venv/bin:${PATH}"
 
+# Install the Chromium runtime used by Scrapling's browser recovery path.
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -r requirements.txt \
-    && pip install --no-cache-dir --upgrade "scrapling[fetchers]" \
     && python -c "from scrapling.fetchers import StealthyFetcher; print('StealthyFetcher import OK')" \
-    && scrapling install \
     && patchright install --with-deps chromium
 
 COPY . .

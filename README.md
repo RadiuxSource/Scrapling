@@ -516,7 +516,7 @@ Built to inspect deeper, extract smarter, and keep batch workflows moving.
 
 
 #### Telegram archive-first delivery and owner workspace lookup (11/11/2026)
-- Every completed download and manual Telegram upload now resolves a deployment-level internal media archive even when a browser has not entered Telegram credentials. The archive destination is `TELEGRAM_BACKUP_CHAT_ID`, falling back to `LOG_TELEGRAM_CHAT_ID`, then `TELEGRAM_CHAT_ID`.
+- Every completed download and manual Telegram upload resolves the video archive from `TELEGRAM_BACKUP_CHAT_ID`, falling back to the legacy media destination `TELEGRAM_CHAT_ID`. `LOG_TELEGRAM_CHAT_ID` is reserved for operational event messages and is never used for video files.
 - If a browser supplies a channel ID, the platform archive bot uploads the media once to the internal archive and forwards the stored Telegram message to that channel. Large multipart uploads forward each successfully uploaded part; there is no second file upload.
 - Added metadata restoration before owner `/userinfo`, `/workspaces`, and `/botinfos` commands, allowing known workspace IDs to be reconstructed from the Supabase workspace metadata table after an instance replacement. If the metadata row itself is absent, lookup still cannot recreate a lost browser identity.
 - The normal extraction path, downloader selection, and successful website extraction behavior are unchanged.

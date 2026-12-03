@@ -1883,7 +1883,7 @@ app.post('/api/telegram/upload', async (req, res) => {
   }
 
   const actionId = 'telegram_upload_' + randomUUID(); const workspaceId = getWorkspaceId();
-  void recordOperationalEvent(ROOT_DIR, { category: 'telegram-upload', summary: 'Manual Telegram media upload started', workspaceId, actionId, phase: 'start', details: { filename: cleanName, size_mb: sizeMb, destination_configured: Boolean(settings.telegram_chat_id) } });
+  void recordOperationalEvent(ROOT_DIR, { category: 'telegram-upload', summary: 'Manual Telegram media upload started', workspaceId, actionId, phase: 'start', details: { filename: cleanName, size_mb: sizeMb, destination_configured: Boolean(settings.telegram_chat_id || process.env.TELEGRAM_BACKUP_CHAT_ID || process.env.TELEGRAM_CHAT_ID) } });
   try {
     addLog('info', `Dispatching high-capacity video upload to Telegram: ${cleanName} (${sizeMb} MB)`);
     const result = await runPythonRunner('telegram-upload', {

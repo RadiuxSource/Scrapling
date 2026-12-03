@@ -35,7 +35,7 @@ class TelegramNotifier:
         self.chat_id = delivery.get("backup_chat_id") or delivery["chat_id"]
         self.forward_chat_id = delivery.get("forward_chat_id") or ""
         self.delivery_source = delivery["source"]
-        if delivery["source"] == "custom":
+        if delivery["source"] == "custom_fallback":
             self.api_id = (api_id or delivery.get("api_id") or "").strip()
             self.api_hash = (api_hash or delivery.get("api_hash") or "").strip()
         else:
