@@ -55,6 +55,8 @@ export interface JobStatus {
   total_bytes: number;
   output_filename?: string;
   output_path?: string;
+  telegram_uploaded?: boolean;
+  telegram_error?: string;
   error?: string;
   started_at: number;
   finished_at?: number;

@@ -50,6 +50,8 @@ interface JobStatus {
   total_bytes: number;
   output_filename?: string;
   output_path?: string;
+  telegram_uploaded?: boolean;
+  telegram_error?: string;
   error?: string;
   started_at: number;
   finished_at?: number;
@@ -944,6 +946,8 @@ async function processNextNonstopItem(workspaceId: string): Promise<void> {
           job.output_filename = result.output_filename;
           job.output_path = result.output_file;
           job.total_bytes = result.file_size_bytes || 0;
+          job.telegram_uploaded = Boolean(result.telegram_uploaded);
+          job.telegram_error = result.telegram_result?.error || undefined;
           job.finished_at = Date.now();
           queue.completed_count++;
           addLog('info', `[Nonstop Queue] Finished MP4: ${result.output_filename}`);
@@ -1237,8 +1241,12 @@ app.post('/api/download', async (req, res) => {
         job.output_filename = result.output_filename;
         job.output_path = result.output_file;
         job.total_bytes = result.file_size_bytes || 0;
+        job.telegram_uploaded = Boolean(result.telegram_uploaded);
+        job.telegram_error = result.telegram_result?.error || undefined;
         job.finished_at = Date.now();
         addLog('info', `Job [${job_id}] completed: ${result.output_filename}`);
+        if (job.telegram_uploaded) addLog('info', `Telegram video backup completed for: ${cleanTitle}`);
+        else addLog('warn', `Telegram video backup failed for ${cleanTitle}: ${job.telegram_error || 'No error details returned'}`);
 
         // Associate with current link session for 2-link storage management
         const currentSession = getParsedLinkSessions()[getParsedLinkSessions().length - 1];
@@ -1630,10 +1638,12 @@ app.get('/api/downloads', (req, res) => {
   try {
     const files = fs.readdirSync(workspaceStoragePaths().downloads);
     const videoFiles = files
+      .filter((f) => !/(?:\.tmp(?:\.|$)|\.part(?:-|\.|$)|\.ytdl$)/i.test(f))
       .filter((f) => f.endsWith('.mp4') || f.endsWith('.mkv') || f.endsWith('.webm'))
       .map((fileName) => {
         const fullPath = path.join(workspaceStoragePaths().downloads, fileName);
         const stats = fs.statSync(fullPath);
+        if (!stats.isFile()) return null;
         return {
           filename: fileName,
           size_bytes: stats.size,
@@ -1642,6 +1652,7 @@ app.get('/api/downloads', (req, res) => {
           modified_at: stats.mtime,
         };
       })
+      .filter((file): file is NonNullable<typeof file> => file !== null)
       .sort((a, b) => b.modified_at.getTime() - a.modified_at.getTime());
 
     res.json({ success: true, files: videoFiles });
@@ -1867,13 +1878,19 @@ app.post('/api/telegram/upload', async (req, res) => {
   if (!filename) {
     return res.status(400).json({ success: false, error: 'Filename is required' });
   }
-  const cleanName = path.basename(decodeURIComponent(filename));
+  const cleanName = path.basename(String(filename));
+  if (/(?:\.tmp(?:\.|$)|\.part(?:-|\.|$)|\.ytdl$)/i.test(cleanName)) {
+    return res.status(400).json({ success: false, error: 'This is an incomplete temporary download and cannot be uploaded.' });
+  }
   const filePath = path.join(workspaceStoragePaths().downloads, cleanName);
   if (!fs.existsSync(filePath)) {
     return res.status(404).json({ success: false, error: `File not found: ${cleanName}` });
   }
 
   const stat = fs.statSync(filePath);
+  if (!stat.isFile()) {
+    return res.status(400).json({ success: false, error: 'The requested path is not a file.' });
+  }
   const sizeMb = (stat.size / 1024 / 1024).toFixed(1);
 
   // Load configured settings

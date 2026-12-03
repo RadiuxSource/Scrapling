@@ -299,6 +299,15 @@ export const QueueManager: React.FC<QueueManagerProps> = ({
                   </div>
                 </div>
 
+                {isCompleted && job.telegram_uploaded === false && (
+                  <div className="text-xs text-amber-200 bg-amber-950/20 border border-amber-900/30 rounded p-2">
+                    Telegram video backup failed: {job.telegram_error || 'No error details returned'}
+                  </div>
+                )}
+                {isCompleted && job.telegram_uploaded === true && (
+                  <div className="text-xs text-emerald-300">Video backed up to the Telegram channel.</div>
+                )}
+
                 {/* Failure Error Message */}
                 {isFailed && job.error && (
                   <div className="text-xs text-rose-300 bg-rose-950/20 border border-rose-900/30 rounded p-2 font-mono">

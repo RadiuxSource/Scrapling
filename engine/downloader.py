@@ -401,6 +401,7 @@ class VideoDownloader:
                 res = subprocess.run(cmd, capture_output=True, text=True)
                 if res.returncode == 0 and final_filepath.exists() and final_filepath.stat().st_size > 1000:
                     logger.info("[Tier 3] FFmpeg direct stream copy succeeded.")
+                    temp_download_path.unlink(missing_ok=True)
                     return
                 if res.stderr:
                     logger.warning("[Tier 3] FFmpeg rejected the source: %s", res.stderr[-1200:].strip())
@@ -416,10 +417,9 @@ class VideoDownloader:
 
         report_progress({"status": "processing_ffmpeg", "progress_percent": 95.0})
         # Convert/remux the downloaded raw stream into standard MP4
-        self._convert_to_mp4(temp_download_path, final_filepath)
-
-        # Remove temp file
-        if temp_download_path.exists():
+        try:
+            self._convert_to_mp4(temp_download_path, final_filepath)
+        finally:
             temp_download_path.unlink(missing_ok=True)
 
     def _download_via_ytdlp(
