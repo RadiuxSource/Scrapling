@@ -66,30 +66,25 @@ Owner commands (only the configured numeric owner ID is authorized):
 - `/botinfos` — Telegram configuration inventory, with tokens masked.
 - Reply to a monitoring action's start/end message with `/logs` — receive its action `.txt` file.
 
-Operational monitoring records server starts/stops, queue restore outcomes, crawl/download lifecycle events, browser IDs, queue counts, and diagnostic errors. Each tracked action has a stable action ID; start and end Telegram message IDs are indexed for `/logs`. The system never exports raw bot tokens, Telegram API hashes, Supabase service keys, workspace signing secrets, or owner secrets.
+Operational monitoring records server starts/stops, queue restore outcomes, crawl/download lifecycle events, browser IDs, queue counts, and diagnostic errors. Messages are posted directly in the configured log group. Each tracked action has a stable action ID; start and end Telegram message IDs are indexed for `/logs`. The system never exports raw bot tokens, Telegram API hashes, Supabase service keys, workspace signing secrets, or owner secrets.
 
 Each workspace receives a stable label such as `BRW-4A91C6D2F0`. This is a pseudonymous browser workspace ID, not a verified person's identity. Browser names are null unless explicitly supplied; IP addresses, browser fingerprints, and raw user-agent strings are not collected for this feature.
 
-Every completed video is retained in the configured internal media archive. Operational log messages remain separate in the log group/topic; when the same group is used as the archive, media posts appear there alongside the operational log topic or in the group main chat.
+Every completed video is retained in the configured internal media archive. Operational log messages are posted directly in the configured log group; when the same group is used as the archive, media posts and operational messages share that group.
 
-### Dedicated forum topic (optional)
-
-You do not need a separate group if you already have a Telegram supergroup with Topics enabled. Add the default monitoring bot as an administrator with permission to manage topics. If `LOG_TELEGRAM_THREAD_ID` is blank, Vortex attempts to create a **Vortex Operational Logs** topic automatically using the Bot API. If topic creation is unavailable, it falls back to posting in the main group. You can instead set `LOG_TELEGRAM_THREAD_ID` to an existing topic ID.
-
-The video-delivery bot username (workspace bot if configured, otherwise `TELEGRAM_BOT_TOKEN`) is displayed in the Telegram Hub and can also be read from `/api/telegram/default-bot`. The dedicated log bot username is never presented as the channel-upload bot. The Bot API cannot create a brand-new group or supergroup. A human group owner must create that group and add the bot; Vortex can then create a topic inside it when the required permissions are granted.
+The video-delivery bot username (workspace bot if configured, otherwise `TELEGRAM_BOT_TOKEN`) is displayed in the Telegram Hub and can also be read from `/api/telegram/default-bot`. The dedicated log bot username is never presented as the channel-upload bot.
 
 ## Koyeb setup checklist
 
-1. In Telegram, create a private supergroup yourself and add the monitoring bot. Promote it to administrator with permission to send messages and documents. Enable Topics and grant Manage Topics if you want Vortex to create its own log topic.
+1. In Telegram, create a private group and add the monitoring bot. Grant it permission to send messages and documents. Topics and topic-management permissions are not required.
 2. Set `TELEGRAM_BOT_TOKEN` to the main video-delivery/archive bot token. Separately, create a dedicated monitoring bot with `@BotFather`; do not configure a webhook for it, and copy its token into Koyeb as `LOG_TELEGRAM_BOT_TOKEN`.
-3. Obtain the supergroup's numeric chat ID (commonly a negative ID beginning with `-100`) using a Telegram chat-ID utility such as `@RawDataBot`, then remove the utility bot if you do not want it in the group.
+3. Obtain the group's numeric chat ID (group IDs are negative; supergroup IDs commonly begin with `-100`) using a Telegram chat-ID utility such as `@RawDataBot`, then remove the utility bot if you do not want it in the group.
 4. In Koyeb, open the service's **Settings → Environment variables** and add:
    - `OWNER_ACCESS_SECRET` — generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
    - `OWNER_TELEGRAM_USER_ID` — your numeric personal Telegram ID from `@userinfobot`.
-   - `LOG_TELEGRAM_CHAT_ID` — the private supergroup ID (also the default media archive unless a separate `TELEGRAM_BACKUP_CHAT_ID` is configured).
+   - `LOG_TELEGRAM_CHAT_ID` — the private group ID (also the default media archive unless a separate `TELEGRAM_BACKUP_CHAT_ID` is configured).
    - Optional `TELEGRAM_BACKUP_CHAT_ID` — a dedicated channel/group where every completed video is archived.
    - `LOG_TELEGRAM_BOT_TOKEN` — the dedicated BotFather token.
-   - Leave `LOG_TELEGRAM_THREAD_ID` blank to let Vortex create its own forum topic, or set an existing topic ID.
 5. Keep your existing `WORKSPACE_SECRET`, `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY` unchanged. Also run the latest `supabase-queue-schema.sql` in Supabase SQL Editor; its migration removes legacy CHECK constraints attached to the queue table's `id` column, including renamed constraints that reject `ws_<uuid>` workspace IDs. Do not put any of these secrets in the browser UI or commit them to Git.
 6. Redeploy the service. Open `https://YOUR-DOMAIN/owner` and sign in with `OWNER_ACCESS_SECRET`. In the log group, use `/start` to verify bot connectivity and uptime, `/help` for commands, then reply to an action message with `/logs`.
 

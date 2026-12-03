@@ -16,8 +16,6 @@ const REMEMBER_SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
 const OWNER_SECRET = (process.env.OWNER_ACCESS_SECRET || '').trim();
 const OWNER_TELEGRAM_ID = (process.env.OWNER_TELEGRAM_USER_ID || '').trim();
 const LOG_CHAT_ID = (process.env.LOG_TELEGRAM_CHAT_ID || '').trim();
-const CONFIGURED_LOG_THREAD_ID = Number(process.env.LOG_TELEGRAM_THREAD_ID || 0) || null;
-let logThreadId: number | null = CONFIGURED_LOG_THREAD_ID;
 const LOG_BOT_TOKEN = (process.env.LOG_TELEGRAM_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || '').trim();
 const rateLimits = new Map<string, { count: number; resetAt: number }>();
 const messageIndexFile = (root: string) => path.join(root, 'data', 'owner-monitoring', 'telegram-message-index.json');
@@ -153,18 +151,9 @@ function rememberMessage(root: string, messageId: number, actionId: string, phas
 async function sendActionMessage(root: string, text: string, actionId?: string, phase?: 'start' | 'end') {
   if (!LOG_BOT_TOKEN || !LOG_CHAT_ID) return null;
   try {
-    let result: any;
-    try {
-      result = await telegram('sendMessage', {
-        chat_id: LOG_CHAT_ID, text, parse_mode: 'HTML', disable_web_page_preview: true,
-        ...(logThreadId ? { message_thread_id: logThreadId } : {}),
-      });
-    } catch (threadError: any) {
-      if (!logThreadId) throw threadError;
-      logThreadId = null;
-      if (actionId) appendOperationalDetail(root, actionId, 'Forum topic delivery failed; retrying in the main log group: ' + threadError.message);
-      result = await telegram('sendMessage', { chat_id: LOG_CHAT_ID, text, parse_mode: 'HTML', disable_web_page_preview: true });
-    }
+    const result: any = await telegram('sendMessage', {
+      chat_id: LOG_CHAT_ID, text, parse_mode: 'HTML', disable_web_page_preview: true,
+    });
     if (actionId && phase && result?.message_id) rememberMessage(root, result.message_id, actionId, phase);
     return result?.message_id ?? null;
   } catch (error: any) {
@@ -252,7 +241,7 @@ async function sendDocument(chatId: string | number, file: string, caption: stri
   const form = new FormData();
   form.append('chat_id', String(chatId));
   form.append('caption', caption.slice(0, 900));
-  if (threadId || logThreadId) form.append('message_thread_id', String(threadId || logThreadId));
+  if (threadId) form.append('message_thread_id', String(threadId));
   const bytes = fs.readFileSync(file);
   form.append('document', new Blob([bytes]), path.basename(file));
   const send = async () => {
@@ -273,7 +262,7 @@ async function handleOwnerCommand(root: string, message: any, options: OwnerOpti
   }
   const chatId = message.chat?.id;
   const isLogGroup = Boolean(LOG_CHAT_ID && String(chatId) === LOG_CHAT_ID);
-  const threadId = Number(message.message_thread_id || (isLogGroup ? logThreadId : 0) || 0) || undefined;
+  const threadId = Number(message.message_thread_id || 0) || undefined;
   if (!chatId) return;
   const uptimeSeconds = Math.floor(process.uptime());
   const uptime = [Math.floor(uptimeSeconds / 86400) + 'd', Math.floor((uptimeSeconds % 86400) / 3600) + 'h', Math.floor((uptimeSeconds % 3600) / 60) + 'm', (uptimeSeconds % 60) + 's'].join(' ');
@@ -331,23 +320,7 @@ async function handleOwnerCommand(root: string, message: any, options: OwnerOpti
     return;
   }
 }
-async function ensureLogForumTopic(root: string) {
-  if (logThreadId || !LOG_BOT_TOKEN || !LOG_CHAT_ID) return;
-  const stored = safeJson(path.join(root, 'data', 'owner-monitoring', 'log-topic.json'), {});
-  if (String(stored.chat_id || '') === LOG_CHAT_ID && Number(stored.message_thread_id) > 0) { logThreadId = Number(stored.message_thread_id); return; }
-  try {
-    const topic: any = await telegram('createForumTopic', { chat_id: LOG_CHAT_ID, name: 'Vortex Operational Logs', icon_color: 7322096 });
-    if (topic?.message_thread_id) {
-      logThreadId = Number(topic.message_thread_id);
-      atomicJson(path.join(root, 'data', 'owner-monitoring', 'log-topic.json'), { chat_id: LOG_CHAT_ID, message_thread_id: logThreadId, created_at: Date.now(), name: 'Vortex Operational Logs' });
-      await telegram('sendMessage', { chat_id: LOG_CHAT_ID, message_thread_id: logThreadId, text: 'Vortex operational monitoring is connected. Server, browser, queue, crawl, download and Telegram events will appear in this topic.' });
-    }
-  } catch (error: any) {
-    console.warn('[Owner monitoring] Could not create a forum topic; posting to the main log group instead:', error.message);
-  }
-}
 export function initializeOwnerMonitoring(app: Express, options: OwnerOptions) {
-  void ensureLogForumTopic(options.rootDir);
   app.post('/api/workspace/name', async (req: Request, res: Response) => {
     const id = String((req as any).workspaceId || '');
     const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 50) : '';
@@ -479,7 +452,12 @@ export function initializeOwnerMonitoring(app: Express, options: OwnerOptions) {
             }
           } else await new Promise(resolve => setTimeout(resolve, 3000));
         } catch (error: any) {
-          if (polling) { console.error('[Owner monitoring] Telegram polling error:', error.message); await new Promise(resolve => setTimeout(resolve, 5000)); }
+          if (polling) {
+            const cause = error?.cause;
+            const detail = [error?.message, cause?.code, cause?.message && cause.message !== error?.message ? cause.message : ''].filter(Boolean).join(' — ');
+            console.error('[Owner monitoring] Telegram polling error:', detail || String(error));
+            await new Promise(resolve => setTimeout(resolve, 5000));
+          }
         }
       }
     })();
